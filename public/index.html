@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FreeLLM Proxy Dashboard</title>
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --border: #334155;
+      --text: #f1f5f9; --muted: #94a3b8; --accent: #38bdf8;
+      --green: #22c55e; --red: #ef4444; --yellow: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 14px 24px; background: var(--card); border-bottom: 1px solid var(--border); flex-wrap: wrap; gap: 10px; }
+    header h1 { margin: 0; font-size: 18px; }
+    .tabs button { background: transparent; color: var(--muted); border: 1px solid transparent; padding: 7px 14px; border-radius: 6px; cursor: pointer; font-weight: 500; }
+    .tabs button.active { background: #0ea5e922; color: var(--accent); border-color: #38bdf844; }
+    main { max-width: 1100px; margin: 20px auto; padding: 0 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+    .provider-row { display: grid; grid-template-columns: 36px 1.2fr 1.5fr 1fr 110px auto; gap: 10px; align-items: center; padding: 12px; border-bottom: 1px solid var(--border); }
+    .provider-row:last-child { border-bottom: none; }
+    input, textarea, select { width: 100%; background: #0f172a; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; font-size: 13px; }
+    button.btn { background: var(--accent); color: #0f172a; border: none; border-radius: 6px; padding: 7px 12px; font-weight: 600; cursor: pointer; font-size: 13px; }
+    button.btn-sm { padding: 5px 8px; font-size: 12px; background: #334155; color: var(--text); }
+    button.btn-danger { background: #ef444422; color: var(--red); border: 1px solid #ef444455; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    .badge.ok { background: #22c55e22; color: var(--green); }
+    .badge.off { background: #64748b33; color: var(--muted); }
+    .badge.err { background: #ef444422; color: var(--red); }
+    .muted { color: var(--muted); font-size: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); }
+    pre { background: #020617; padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 13px; color: #e2e8f0; }
+    .hidden { display: none; }
+    @media (max-width: 850px) { .provider-row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>FreeLLM Proxy <span class="muted">• 14 Free-Tier Providers</span></h1>
+    <div class="tabs">
+      <button class="active" onclick="showTab('providers', this)">Providers & Chain</button>
+      <button onclick="showTab('analytics', this)">Analytics</button>
+      <button onclick="showTab('playground', this)">Playground</button>
+      <button onclick="showTab('setup', this)">Client Setup</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Providers Tab -->
+    <section id="tab-providers">
+      <div class="card" style="padding: 8px 16px;">
+        <p class="muted" style="margin: 8px 0;">Paste your API keys (stored encrypted with AES-256-GCM) and use ▲ / ▼ to reorder the automatic failover chain.</p>
+        <div id="provider-list"></div>
+      </div>
+    </section>
+
+    <!-- Analytics Tab -->
+    <section id="tab-analytics" class="hidden">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <h3 style="margin:0;">Last 24h Provider Health</h3>
+          <button class="btn btn-sm" onclick="loadAnalytics()">Refresh</button>
+        </div>
+        <table style="margin-top:12px;">
+          <thead><tr><th>Provider</th><th>Requests</th><th>Success Rate</th><th>Avg Latency</th><th>Tokens</th></tr></thead>
+          <tbody id="stats-body"></tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0;">Recent Requests</h3>
+        <table>
+          <thead><tr><th>Time</th><th>Provider</th><th>Model</th><th>Status</th><th>Latency</th><th>Error</th></tr></thead>
+          <tbody id="logs-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Playground Tab -->
+    <section id="tab-playground" class="hidden">
+      <div class="card">
+        <div style="display:flex; gap:10px; margin-bottom:10px;">
+          <select id="pg-model" style="max-width:300px;"><option value="auto">auto (best available failover)</option></select>
+          <label style="display:flex; align-items:center; gap:6px; font-size:13px;">
+            <input type="checkbox" id="pg-stream" checked style="width:auto;" /> Stream SSE
+          </label>
+        </div>
+        <textarea id="pg-prompt" rows="4" placeholder="Enter a prompt to test your failover chain...">Explain how a reverse proxy failover chain works in two sentences.</textarea>
+        <div style="margin-top:10px; display:flex; align-items:center; gap:12px;">
+          <button class="btn" onclick="runPlayground()">Send Prompt</button>
+          <span id="pg-meta" class="muted"></span>
+        </div>
+        <pre id="pg-output" style="margin-top:12px; min-height:80px; white-space:pre-wrap;"></pre>
+      </div>
+    </section>
+
+    <!-- Setup Tab -->
+    <section id="tab-setup" class="hidden">
+      <div class="card">
+        <h3 style="margin-top:0;">Point Any OpenAI Client Here</h3>
+        <p class="muted">Unified Endpoint & Key (configured in your <code>.env</code>):</p>
+        <pre id="setup-info">Loading...</pre>
+        <h4>Python (`openai` SDK)</h4>
+        <pre id="setup-python"></pre>
+        <h4>cURL (Streaming)</h4>
+        <pre id="setup-curl"></pre>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let config = {};
+    let providers = [];
+
+    function showTab(name, btn) {
+      document.querySelectorAll('main > section').forEach(s => s.classList.add('hidden'));
+      document.getElementById('tab-' + name).classList.remove('hidden');
+      document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      if (name === 'analytics') loadAnalytics();
+    }
+
+    async function init() {
+      config = await fetch('/api/config').then(r => r.json());
+      const base = `${location.origin}/v1`;
+      document.getElementById('setup-info').textContent = `Base URL: ${base}\nAPI Key:  ${config.unifiedApiKey}`;
+      document.getElementById('setup-python').textContent =
+`from openai import OpenAI
+client = OpenAI(base_url="${base}", api_key="${config.unifiedApiKey}")
+resp = client.chat.completions.create(
+    model="auto",
+    messages=[{"role": "user", "content": "Hello!"}]
+)
+print(resp.choices[0].message.content)`;
+      document.getElementById('setup-curl').textContent =
+`curl ${base}/chat/completions \\
+  -H "Authorization: Bearer ${config.unifiedApiKey}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"auto","stream":true,"messages":[{"role":"user","content":"Hi"}]}'`;
+      await loadProviders();
+    }
+
+    async function loadProviders() {
+      providers = await fetch('/api/providers').then(r => r.json());
+      const list = document.getElementById('provider-list');
+      list.innerHTML = '';
+
+      const sel = document.getElementById('pg-model');
+      sel.innerHTML = '<option value="auto">auto (best available failover)</option>';
+
+      providers.forEach((p, idx) => {
+        if (p.enabled && p.hasKey) {
+          const opt = document.createElement('option');
+          opt.value = `${p.id}/${p.defaultModel}`;
+          opt.textContent = `${p.name} (${p.defaultModel})`;
+          sel.appendChild(opt);
+        }
+
+        const row = document.createElement('div');
+        row.className = 'provider-row';
+        const statusBadge = !p.hasKey
+          ? '<span class="badge off">No Key</span>'
+          : p.cooldownUntil > Date.now()
+            ? '<span class="badge err">Cooldown</span>'
+            : p.enabled
+              ? '<span class="badge ok">Active</span>'
+              : '<span class="badge off">Paused</span>';
+
+        row.innerHTML = `
+          <div style="display:flex; flex-direction:column; gap:2px;">
+            <button class="btn btn-sm" onclick="move(${idx}, -1)" ${idx === 0 ? 'disabled' : ''}>▲</button>
+            <button class="btn btn-sm" onclick="move(${idx}, 1)" ${idx === providers.length - 1 ? 'disabled' : ''}>▼</button>
+          </div>
+          <div>
+            <strong>${idx + 1}. ${p.name}</strong> ${statusBadge}
+            <div class="muted">${p.notes}</div>
+            ${p.lastError ? `<div style="color:var(--red); font-size:11px;">${p.lastError}</div>` : ''}
+          </div>
+          <div style="display:flex; flex-direction:column; gap:4px;">
+            <input type="password" id="key-${p.id}" placeholder="${p.hasKey ? '•••••••• (saved — paste to replace)' : 'Paste API key'}" />
+            <input type="text" id="model-${p.id}" value="${p.defaultModel}" title="Default model" />
+            ${p.id === 'cloudflare' ? `<input type="text" id="acct-${p.id}" value="${p.accountId}" placeholder="Cloudflare Account ID" />` : ''}
+          </div>
+          <div class="muted">
+            RPM: ${p.usage.rpm}/${p.rpmLimit}<br/>
+            RPD: ${p.usage.rpd}/${p.rpdLimit}
+          </div>
+          <label style="font-size:12px; display:flex; align-items:center; gap:4px;">
+            <input type="checkbox" id="en-${p.id}" ${p.enabled ? 'checked' : ''} style="width:auto;" /> Enabled
+          </label>
+          <div style="display:flex; gap:6px;">
+            <button class="btn" onclick="saveProvider('${p.id}')">Save</button>
+            ${p.hasKey ? `<button class="btn btn-danger" onclick="deleteKey('${p.id}')">✕</button>` : ''}
+          </div>
+        `;
+        list.appendChild(row);
+      });
+    }
+
+    async function saveProvider(id) {
+      const apiKey = document.getElementById(`key-${id}`).value;
+      const defaultModel = document.getElementById(`model-${id}`).value;
+      const enabled = document.getElementById(`en-${id}`).checked;
+      const acctEl = document.getElementById(`acct-${id}`);
+      await fetch(`/api/providers/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: apiKey || undefined, defaultModel, enabled, accountId: acctEl ? acctEl.value : undefined })
+      });
+      loadProviders();
+    }
+
+    async function deleteKey(id) {
+      await fetch(`/api/providers/${id}/key`, { method: 'DELETE' });
+      loadProviders();
+    }
+
+    async function move(idx, dir) {
+      const target = idx + dir;
+      if (target < 0 || target >= providers.length) return;
+      const ids = providers.map(p => p.id);
+      [ids[idx], ids[target]] = [ids[target], ids[idx]];
+      await fetch('/api/providers/reorder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ order: ids })
+      });
+      loadProviders();
+    }
+
+    async function loadAnalytics() {
+      const { stats, recentLogs } = await fetch('/api/analytics').then(r => r.json());
+      document.getElementById('stats-body').innerHTML = stats.length
+        ? stats.map(s => `
+            <tr>
+              <td><strong>${s.provider_id}</strong></td>
+              <td>${s.total}</td>
+              <td>${s.total ? Math.round((s.successes / s.total) * 100) : 0}%</td>
+              <td>${Math.round(s.avg_latency || 0)} ms</td>
+              <td>${s.total_tokens || 0}</td>
+            </tr>`).join('')
+        : '<tr><td colspan="5" class="muted">No requests logged in the last 24 hours.</td></tr>';
+
+      document.getElementById('logs-body').innerHTML = recentLogs.map(l => `
+        <tr>
+          <td class="muted">${new Date(l.created_at).toLocaleTimeString()}</td>
+          <td>${l.provider_id}</td>
+          <td class="muted">${l.model || ''}</td>
+          <td>${l.success ? '<span class="badge ok">200</span>' : `<span class="badge err">${l.status_code}</span>`}</td>
+          <td>${l.latency_ms} ms</td>
+          <td class="muted">${(l.error_message || '').slice(0, 60)}</td>
+        </tr>`).join('');
+    }
+
+    async function runPlayground() {
+      const out = document.getElementById('pg-output');
+      const meta = document.getElementById('pg-meta');
+      const stream = document.getElementById('pg-stream').checked;
+      out.textContent = '';
+      meta.textContent = 'Sending...';
+
+      const resp = await fetch('/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${config.unifiedApiKey}`
+        },
+        body: JSON.stringify({
+          model: document.getElementById('pg-model').value,
+          stream,
+          messages: [{ role: 'user', content: document.getElementById('pg-prompt').value }]
+        })
+      });
+
+      meta.textContent = `Provider: ${resp.headers.get('X-Proxy-Provider') || 'none'} • Model: ${resp.headers.get('X-Proxy-Model') || '-'}`;
+
+      if (!resp.ok) {
+        out.textContent = await resp.text();
+        return;
+      }
+
+      if (!stream) {
+        const json = await resp.json();
+        out.textContent = json.choices?.[0]?.message?.content || JSON.stringify(json, null, 2);
+        return;
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop();
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          const data = line.slice(6).trim();
+          if (data === '[DONE]') return;
+          try {
+            const parsed = JSON.parse(data);
+            out.textContent += parsed.choices?.[0]?.delta?.content || '';
+          } catch {}
+        }
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
